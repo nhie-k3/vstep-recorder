@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VSTEP Speaking Recorder</title>
+<style>
+body{margin:0;background:#F5F7EF;color:#22302A;font:17px/1.6 system-ui,sans-serif}
+main{max-width:620px;margin:auto;padding:16px}
+.card{background:#FFFEF9;border-top:4px solid #5AA5D4;border-radius:16px;padding:20px;margin-bottom:16px}
+h1{font:700 26px Georgia,serif;color:#244D3B}
+button{background:#244D3B;color:#fff;border:0;border-radius:999px;padding:12px 22px;font:inherit;margin:6px 6px 0 0}
+button:disabled{opacity:.35}audio{width:100%;margin-top:12px}
+#time{font:700 40px Georgia,serif;color:#244D3B}#q{white-space:pre-wrap}
+</style></head><body><main>
+<h1>Speaking recorder</h1>
+<div class="card"><h2 id="title">Loading your question…</h2><p id="q"></p><p id="limits"></p><button id="prep" hidden>Start preparation</button></div>
+<div class="card"><div id="time">0:00</div>
+<button id="start" disabled>Start recording</button><button id="pause" disabled>Pause</button><button id="stop" disabled>Stop</button>
+<audio id="play" controls hidden></audio><br><button id="send" disabled>Submit answer</button>
+<p id="msg" role="status"></p></div>
+</main>
+<script>
+// Paste your web app link (ending in /exec) between the quotes:
+const API='https://script.google.com/macros/s/AKfycbwYAWmMvfuYKp12gbbn_k1JGZpVCBy2jpr-M9OZcCTEWyDGm09yoq7RSx9MJTlQVjVPjA/exec';
+const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t;
+const ticket=location.hash.slice(1);
+let rec,stream,parts=[],blob,secs=0,timer,limit=0;
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+async function post(body){
+  const r=await fetch(API,{method:'POST',body:JSON.stringify(Object.assign({ticket},body))});
+  const j=await r.json();if(j.error)throw new Error(j.error);return j;
+}
+async function load(){
+  try{
+    const q=await post({action:'recordInfo'});
+    $('title').textContent=q.title;$('q').textContent=q.instructions;limit=Number(q.record)||0;
+    $('limits').textContent=(q.prep?`Preparation: ${q.prep} seconds. `:'')+(limit?`Answer: up to ${limit} seconds.`:'');
+    if(q.prep){$('prep').hidden=false;$('prep').onclick=()=>{let n=Number(q.prep);$('prep').disabled=true;const t=setInterval(()=>{$('prep').textContent=n>0?`Preparing: ${n--} s`:'Time to speak';if(n<=0)clearInterval(t)},1000)}}
+    $('start').disabled=false;
+  }catch(e){$('title').textContent='The question could not be loaded';say(e.message+' Go back to the website and open a new recording link.')}
+}
+$('start').onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
+  catch(e){return say('The microphone is blocked or missing. Allow microphone access, and open this page in Chrome or Safari, not inside Zalo or Facebook.')}
+  if(!window.MediaRecorder)return say('This browser cannot record. Please upload an audio file on the website.');
+  const type=['audio/mp4','audio/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  rec=new MediaRecorder(stream,type?{mimeType:type,audioBitsPerSecond:64000}:{});
+  parts=[];secs=0;blob=null;$('time').textContent='0:00';$('play').hidden=true;
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{
+    clearInterval(timer);stream.getTracks().forEach(t=>t.stop());
+    blob=new Blob(parts,{type:rec.mimeType});$('play').src=URL.createObjectURL(blob);$('play').hidden=false;
+    $('start').disabled=false;$('start').textContent='Record again';$('send').disabled=false;$('pause').disabled=$('stop').disabled=true;
+    say('Listen to your answer, then submit it.');
+  };
+  rec.start(1000);say('Recording…');
+  $('start').disabled=$('send').disabled=true;$('stop').disabled=false;$('pause').disabled=!rec.pause;$('pause').textContent='Pause';
+  timer=setInterval(()=>{if(rec.state!=='recording')return;$('time').textContent=clock(++secs);if(limit&&secs>=limit)rec.stop()},1000);
+};
+$('pause').onclick=()=>{const p=rec.state==='recording';p?rec.pause():rec.resume();$('pause').textContent=p?'Resume':'Pause';say(p?'Paused.':'Recording…')};
+$('stop').onclick=()=>rec.stop();
+$('send').onclick=()=>{
+  if(!confirm('Submit this answer? You cannot change it afterwards.'))return;
+  $('send').disabled=$('start').disabled=true;say('Uploading. Keep this page open.');
+  const f=new FileReader();
+  f.onload=async()=>{
+    try{await post({action:'recordSubmit',ext:blob.type.includes('mp4')?'m4a':'webm',data:f.result.split(',')[1]});say('Submitted. You can close this page.')}
+    catch(e){$('send').disabled=$('start').disabled=false;say('Upload failed: '+e.message+' Your recording is still here. Press Submit answer to try again.')}
+  };
+  f.readAsDataURL(blob);
+};
+window.onbeforeunload=e=>{if(blob&&!$('send').disabled)e.preventDefault()};
+load();
+</script></body></html>
